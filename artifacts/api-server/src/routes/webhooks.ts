@@ -17,6 +17,7 @@ import {
   ReceiveWebhookResponse,
   GetStatsSummaryResponse,
 } from "@workspace/api-zod";
+import { webhookBus } from "../lib/webhookEvents";
 
 const router: IRouter = Router();
 
@@ -284,7 +285,60 @@ router.post("/receive/:token", async (req, res): Promise<void> => {
     sourceIp,
   });
 
+  // Notify any SSE subscribers
+  const newMsg = {
+    id: msgId,
+    webhookId: webhook.id,
+    method: req.method,
+    headers,
+    body,
+    contentType: contentType ? contentType.split(";")[0]?.trim() ?? contentType : null,
+    sourceIp,
+    receivedAt: new Date().toISOString(),
+  };
+  webhookBus.publish(webhook.id, newMsg);
+
   res.json(ReceiveWebhookResponse.parse({ ok: true, messageId: msgId }));
+});
+
+// GET /webhooks/:id/stream — SSE real-time message feed
+router.get("/webhooks/:id/stream", async (req, res): Promise<void> => {
+  const raw = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const id = raw as string;
+
+  // Verify webhook exists
+  const [webhook] = await db
+    .select({ id: webhooksTable.id })
+    .from(webhooksTable)
+    .where(eq(webhooksTable.id, id));
+
+  if (!webhook) {
+    res.status(404).json({ error: "Webhook not found" });
+    return;
+  }
+
+  // Set SSE headers
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("Connection", "keep-alive");
+  res.setHeader("X-Accel-Buffering", "no");
+  res.flushHeaders();
+
+  // Send a heartbeat every 25s to keep the connection alive through proxies
+  const heartbeat = setInterval(() => {
+    res.write(": heartbeat\n\n");
+  }, 25_000);
+
+  const listener = (msg: unknown) => {
+    res.write(`data: ${JSON.stringify(msg)}\n\n`);
+  };
+
+  webhookBus.subscribe(id, listener);
+
+  req.on("close", () => {
+    clearInterval(heartbeat);
+    webhookBus.unsubscribe(id, listener);
+  });
 });
 
 export default router;

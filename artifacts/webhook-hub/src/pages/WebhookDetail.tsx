@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback } from "react";
+import { useState, useMemo, useCallback, useEffect } from "react";
 import { useParams, Link, useLocation } from "wouter";
 import { format } from "date-fns";
 import { 
@@ -27,7 +27,8 @@ import {
   ChevronDown,
   ChevronUp,
   Settings,
-  MoreVertical
+  MoreVertical,
+  Send
 } from "lucide-react";
 
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -56,6 +57,14 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
 import type { Message } from "@workspace/api-client-react";
 import { Card, CardHeader, CardContent } from "@/components/ui/card";
 
@@ -102,6 +111,130 @@ function CodeBlock({ code, language = "json" }: { code: string, language?: strin
         <code>{code}</code>
       </pre>
     </div>
+  );
+}
+
+function TestSenderPanel({ receiveUrl, onSent }: { receiveUrl: string, onSent: () => void }) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [method, setMethod] = useState("POST");
+  const [contentType, setContentType] = useState("application/json");
+  const [body, setBody] = useState('{\n  "event": "test",\n  "data": {}\n}');
+  const [isSending, setIsSending] = useState(false);
+
+  const handleSend = async () => {
+    setIsSending(true);
+    try {
+      const headers: Record<string, string> = {};
+      if (contentType !== "none") {
+        headers["Content-Type"] = contentType;
+      }
+
+      const options: RequestInit = {
+        method,
+        headers,
+      };
+
+      if (method !== "GET" && method !== "HEAD" && contentType !== "none") {
+        options.body = body;
+      }
+
+      const res = await fetch(receiveUrl, options);
+      if (res.ok) {
+        let msgId = "";
+        try {
+          const data = await res.json();
+          msgId = data.id || data.messageId || "";
+        } catch(e) {}
+        
+        if (msgId) {
+          toast.success(`Test request sent (ID: ${msgId})`);
+        } else {
+          toast.success("Test request sent");
+        }
+        onSent();
+      } else {
+        toast.error(`Failed to send test request: ${res.status}`);
+      }
+    } catch (e) {
+      toast.error("Failed to send test request");
+    } finally {
+      setIsSending(false);
+    }
+  };
+
+  const showBody = method !== "GET" && method !== "HEAD" && contentType !== "none";
+
+  return (
+    <Card className="border-primary/20 bg-zinc-950 overflow-hidden">
+      <Collapsible open={isOpen} onOpenChange={setIsOpen}>
+        <CollapsibleTrigger asChild>
+          <div className="flex items-center justify-between p-4 cursor-pointer hover:bg-zinc-900/50 transition-colors">
+            <div className="flex items-center gap-2 text-primary">
+              <Send className="h-4 w-4" />
+              <h3 className="font-semibold text-sm font-mono tracking-tight">Send Test Request</h3>
+            </div>
+            {isOpen ? (
+              <ChevronUp className="h-4 w-4 text-muted-foreground" />
+            ) : (
+              <ChevronDown className="h-4 w-4 text-muted-foreground" />
+            )}
+          </div>
+        </CollapsibleTrigger>
+        <CollapsibleContent>
+          <div className="p-4 pt-0 border-t border-zinc-800 space-y-4">
+            <div className="grid grid-cols-2 gap-4 mt-4">
+              <div className="space-y-2">
+                <label className="text-xs text-muted-foreground uppercase tracking-wider font-semibold">Method</label>
+                <Select value={method} onValueChange={setMethod}>
+                  <SelectTrigger className="font-mono text-sm bg-zinc-950 border-zinc-800">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="GET">GET</SelectItem>
+                    <SelectItem value="POST">POST</SelectItem>
+                    <SelectItem value="PUT">PUT</SelectItem>
+                    <SelectItem value="PATCH">PATCH</SelectItem>
+                    <SelectItem value="DELETE">DELETE</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <label className="text-xs text-muted-foreground uppercase tracking-wider font-semibold">Content-Type</label>
+                <Select value={contentType} onValueChange={setContentType}>
+                  <SelectTrigger className="font-mono text-sm bg-zinc-950 border-zinc-800">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="application/json">application/json</SelectItem>
+                    <SelectItem value="text/plain">text/plain</SelectItem>
+                    <SelectItem value="application/x-www-form-urlencoded">application/x-www-form-urlencoded</SelectItem>
+                    <SelectItem value="none">none</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            {showBody && (
+              <div className="space-y-2">
+                <label className="text-xs text-muted-foreground uppercase tracking-wider font-semibold">Body</label>
+                <Textarea 
+                  value={body}
+                  onChange={(e) => setBody(e.target.value)}
+                  className="font-mono text-xs bg-zinc-950 border-zinc-800 min-h-[120px] text-zinc-300"
+                />
+              </div>
+            )}
+
+            <div className="flex justify-end pt-2">
+              <Button onClick={handleSend} disabled={isSending} className="gap-2 bg-primary text-primary-foreground hover:bg-primary/90">
+                <Send className="h-4 w-4" />
+                {isSending ? "Sending..." : "Send"}
+              </Button>
+            </div>
+          </div>
+        </CollapsibleContent>
+      </Collapsible>
+    </Card>
   );
 }
 
@@ -257,9 +390,25 @@ export default function WebhookDetail() {
     query: {
       enabled: !!id,
       queryKey: getListMessagesQueryKey(id),
-      refetchInterval: 3000, // Poll every 3s
     }
   });
+
+  // SSE Real-time Updates
+  useEffect(() => {
+    if (!id) return;
+    
+    const eventSource = new EventSource(`/api/webhooks/${id}/stream`);
+    
+    eventSource.onmessage = () => {
+      toast.success("New request received", { duration: 2000 });
+      queryClient.invalidateQueries({ queryKey: getListMessagesQueryKey(id) });
+      queryClient.invalidateQueries({ queryKey: getGetWebhookQueryKey(id) });
+    };
+
+    return () => {
+      eventSource.close();
+    };
+  }, [id, queryClient]);
 
   // Mutations
   const deleteMessage = useDeleteMessage({
@@ -414,6 +563,14 @@ export default function WebhookDetail() {
         </CardContent>
       </Card>
 
+      {/* Test Sender Panel */}
+      <TestSenderPanel 
+        receiveUrl={receiveUrl} 
+        onSent={() => {
+          queryClient.invalidateQueries({ queryKey: getListMessagesQueryKey(id) });
+        }} 
+      />
+
       {/* Messages List */}
       <div className="space-y-4">
         <div className="flex items-center justify-between border-b pb-4">
@@ -424,10 +581,9 @@ export default function WebhookDetail() {
             </Badge>
             <div className="hidden sm:flex items-center gap-1.5 text-xs text-muted-foreground">
               <span className="relative flex h-2 w-2">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-primary"></span>
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-green-500"></span>
               </span>
-              Polling for updates
+              Live
             </div>
           </div>
           

@@ -14,7 +14,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 
 function StatsCards() {
   const { data: stats, isLoading } = useGetStatsSummary({
-    query: { queryKey: getGetStatsSummaryQueryKey() }
+    query: { queryKey: getGetStatsSummaryQueryKey(), refetchInterval: 30000 }
   });
 
   if (isLoading) {
@@ -78,7 +78,7 @@ function StatsCards() {
 
 export default function Dashboard() {
   const { data: webhooks, isLoading } = useListWebhooks({
-    query: { queryKey: getListWebhooksQueryKey() }
+    query: { queryKey: getListWebhooksQueryKey(), refetchInterval: 30000 }
   });
 
   return (
